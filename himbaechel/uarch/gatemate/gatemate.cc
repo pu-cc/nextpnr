@@ -53,6 +53,7 @@ po::options_description GateMateImpl::getUArchOptions()
     specific.add_options()("ff-init-zero", "initialize FFs without defined INIT value to zero");
     specific.add_options()("ram-ecc-init", po::value<std::string>(),
                            "INIT of block RAMs with ECC: encode (default) or raw");
+    specific.add_options()("no-pwr-red", "disable power reduction (unused muxes are not switched to quiet sources)");
     return specific;
 }
 
@@ -132,6 +133,7 @@ void GateMateImpl::init_database(Arch *arch)
         }
         ram_ecc_init_encode = (val == "encode");
     }
+    use_power_reduction = args.options.count("no-pwr-red") == 0;
 }
 
 void GateMateImpl::init(Context *ctx)

@@ -20,6 +20,7 @@ set(SOURCES
     pack_serdes.cc
     pack.h
     pll.cc
+    power_reduction.cc
     route_clock.cc
     route_mult.cc
 )

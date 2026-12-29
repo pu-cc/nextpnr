@@ -30,6 +30,13 @@
 
 NEXTPNR_NAMESPACE_BEGIN
 
+class ChipConfig;
+
+struct PowerReductionResult
+{
+    std::vector<PipId> pips;
+};
+
 enum MultiDieStrategy
 {
     CLOCK_MIRROR,
@@ -117,6 +124,7 @@ struct GateMateImpl : HimbaechelAPI
     std::vector<uint32_t> pip_mask;
     int fpga_mode;
     int timing_mode;
+    bool use_power_reduction;
     std::map<const NetInfo *, int> global_signals;
     dict<std::pair<IdString, int>, NetInfo *> global_mapping;
     dict<std::pair<IdString, int>, IdString> global_clk_mapping;
@@ -132,6 +140,7 @@ struct GateMateImpl : HimbaechelAPI
     pool<IdString> scopenames_used;
     bool ff_init_zero = false;
     bool ram_ecc_init_encode = true;
+    PowerReductionResult reduce_power(const ChipConfig &cc) const;
 
     dict<IdString, Loc> approx_offset;
 

@@ -224,6 +224,14 @@ struct BitstreamBackend
         }
     }
 
+    void export_power_reduction(ChipConfig &cc)
+    {
+        PowerReductionResult result = uarch->reduce_power(cc);
+        for (auto pip : result.pips) {
+            export_connection(cc, pip);
+        }
+    }
+
     void update_multiplier_input(IdString cell_name, dict<IdString, Property> &params)
     {
         auto *net = ctx->cells.at(cell_name)->ports.at(id_OUT).net;
@@ -510,6 +518,11 @@ struct BitstreamBackend
                     export_connection(cc, w.second.pip);
             }
         }
+
+        if (uarch->use_power_reduction) {
+            export_power_reduction(cc);
+        }
+
         out << cc;
     }
 };
