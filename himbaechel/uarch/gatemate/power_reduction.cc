@@ -124,6 +124,34 @@ struct PowerReducer
         return std::find(bits.begin(), bits.end(), true) != bits.end();
     }
 
+    // CPE has configuration, a placed cell or a net on one of its pins
+    bool cpe_used(int tile) const
+    {
+        const TileConfig *tc = tile_config(tile);
+        if (tc) {
+            std::string prefix = stringf("CPE%d.", uarch->tile_extra_data(tile)->prim_id);
+            auto it = tc->added.lower_bound(prefix);
+            if (it != tc->added.end() && boost::starts_with(it->first, prefix)) {
+                return true;
+            }
+        }
+        int x;
+        int y;
+        tile_xy(ctx->chip_info, tile, x, y);
+        for (auto bel : ctx->getBelsByTile(x, y)) {
+            if (ctx->getBoundBelCell(bel)) {
+                return true;
+            }
+            for (auto pin : ctx->getBelPins(bel)) {
+                WireId wire = ctx->getBelPinWire(bel, pin);
+                if (wire != WireId() && ctx->getBoundWireNet(wire)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     MuxType mux_type_of(IdString name)
     {
         auto it = mux_types.find(name);
@@ -429,6 +457,58 @@ struct PowerReducer
         }
     }
 
+    // CPE_CPLINES bels whose CP line inputs are driven by the given output wire
+    std::vector<BelId> cp_sinks(WireId wire) const
+    {
+        std::vector<WireId> wires{wire};
+        for (auto pip : ctx->getPipsDownhill(wire)) {
+            if (!is_configurable_mux(pip)) {
+                wires.push_back(ctx->getPipDstWire(pip));
+            }
+        }
+        std::vector<BelId> sinks;
+        for (auto w : wires) {
+            for (auto bp : ctx->getWireBelPins(w)) {
+                if (ctx->getBelType(bp.bel) == id_CPE_CPLINES && ctx->getBelPinType(bp.bel, bp.pin) == PORT_IN) {
+                    sinks.push_back(bp.bel);
+                }
+            }
+        }
+        return sinks;
+    }
+
+    // An unused CPE passes its carry and propagation (CP) line inputs on, so activity of a used CPE
+    // runs along the whole row or column behind it.
+    // Every unused CPE fed by a used one takes its CP outputs from its own constant values instead.
+    void block_cp_lines()
+    {
+        std::vector<BelId> used;
+        pool<int> candidates;
+        for (auto bel : ctx->getBels()) {
+            if (ctx->getBelType(bel) != id_CPE_CPLINES) {
+                continue;
+            }
+            if (cpe_used(bel.tile)) {
+                used.push_back(bel);
+            } else {
+                candidates.insert(bel.tile);
+            }
+        }
+        for (auto bel : used) {
+            for (auto pin : ctx->getBelPins(bel)) {
+                const std::string &name = pin.str(ctx);
+                if (!boost::starts_with(name, "COUT") && !boost::starts_with(name, "POUT")) {
+                    continue;
+                }
+                for (auto sink : cp_sinks(ctx->getBelPinWire(bel, pin))) {
+                    if (candidates.erase(sink.tile)) {
+                        result.cp_block_tiles.push_back(sink.tile);
+                    }
+                }
+            }
+        }
+    }
+
     void report()
     {
         static const char *names[] = {"", "switch box", "YDIAG", "input", "output"};
@@ -446,7 +526,7 @@ struct PowerReducer
             }
             log_info("    %7d of %7d unused %s muxes quiet, %d configured\n", quiet, unused, names[k], written);
         }
-        log_info("    %d latch loops\n", latches);
+        log_info("    %d latch loops, %d CP line blocks\n", latches, int(result.cp_block_tiles.size()));
     }
 
     void run()
@@ -460,6 +540,7 @@ struct PowerReducer
         propagate();
         build_latches();
         collect_result();
+        block_cp_lines();
         report();
     }
 };

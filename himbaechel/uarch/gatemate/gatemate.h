@@ -35,6 +35,7 @@ class ChipConfig;
 struct PowerReductionResult
 {
     std::vector<PipId> pips;
+    std::vector<int> cp_block_tiles; // unused CPEs that must not pass their CP lines through
 };
 
 enum MultiDieStrategy
