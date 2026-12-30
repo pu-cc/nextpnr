@@ -226,8 +226,8 @@ struct BitstreamBackend
 
     void export_power_reduction(ChipConfig &cc)
     {
-        static const char *cp_words[] = {"C_CX_I",  "C_CY1_I", "C_CY2_I", "C_PX_I", "C_PY1_I",
-                                         "C_PY2_I", "C_SEL_C", "C_SEL_P"};
+        static const char *cp_words[] = {"C_CX_I",  "C_CY1_I", "C_CY2_I", "C_PX_I",
+                                         "C_PY1_I", "C_PY2_I", "C_SEL_C", "C_SEL_P"};
 
         PowerReductionResult result = uarch->reduce_power(cc);
         for (auto pip : result.pips) {

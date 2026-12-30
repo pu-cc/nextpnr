@@ -51,11 +51,12 @@ namespace {
 enum class MuxType : uint8_t
 {
     NONE,
-    SB,       // switch box Y1..Y4
-    SB_YDIAG, // switch box YDIAG
-    IM,       // CPE input mux
-    OM,       // CPE output mux (planes 9..12)
-    SB_DRIVE, // long line driver, only used as quiet source
+    SB,         // switch box Y1..Y4
+    SB_YDIAG,   // switch box YDIAG
+    IM,         // CPE input mux
+    OM,         // CPE output mux (planes 9..12)
+    EDGE_CLOCK, // global clock selection for the CP lines at the left and bottom edge
+    SB_DRIVE,   // long line driver, only used as quiet source
 };
 
 struct Mux
@@ -93,9 +94,9 @@ struct PowerReducer
     dict<WireId, std::vector<PipId>> drive_pips; // long line -> SB_DRIVE pips driving it
     dict<WireId, int> quiet_sources;             // quiet source wire -> die
     dict<IdString, MuxType> mux_types;
-    std::vector<std::vector<Origin>> origins;    // origin of each input of undecided muxes
-    std::vector<std::vector<int>> dependents;    // mux -> undecided muxes it feeds
-    std::deque<int> queue;                       // muxes that just became quiet
+    std::vector<std::vector<Origin>> origins; // origin of each input of undecided muxes
+    std::vector<std::vector<int>> dependents; // mux -> undecided muxes it feeds
+    std::deque<int> queue;                    // muxes that just became quiet
     int latches = 0;
 
     PowerReducer(Context *ctx, const GateMateImpl *uarch, const ChipConfig &cc) : ctx(ctx), uarch(uarch), cc(cc) {}
@@ -168,6 +169,8 @@ struct PowerReducer
             k = MuxType::IM;
         } else if (boost::starts_with(s, "OM.")) {
             k = MuxType::OM;
+        } else if (boost::starts_with(s, "LES.CLOCK_SEL") || boost::starts_with(s, "BES.CLOCK_SEL")) {
+            k = MuxType::EDGE_CLOCK;
         }
         mux_types[name] = k;
         return k;
@@ -245,7 +248,8 @@ struct PowerReducer
             const TileConfig *tc = tile_config(bel.tile);
             int id = uarch->tile_extra_data(bel.tile)->prim_id;
             bool lower = type == id_CPE_RAMIO_L;
-            if (cpe_word_set(tc, id, lower ? "C_O1" : "C_O2") || cpe_word_set(tc, id, lower ? "C_RAM_I1" : "C_RAM_I2")) {
+            if (cpe_word_set(tc, id, lower ? "C_O1" : "C_O2") ||
+                cpe_word_set(tc, id, lower ? "C_RAM_I1" : "C_RAM_I2")) {
                 continue;
             }
             if (cpe_word_set(tc, id, "C_CPE_CLK") || cpe_word_set(tc, id, "C_CPE_EN") ||
@@ -265,14 +269,39 @@ struct PowerReducer
             bool driver_on = false;
             for (auto pip : entry.second) {
                 IdString word(uarch->pip_extra_data(pip)->name);
-                for (auto sibling : ctx->getPipsDownhill(ctx->getPipSrcWire(pip))) {
-                    if (IdString(uarch->pip_extra_data(sibling)->name) == word && ctx->getBoundPipNet(sibling)) {
+                for (auto downhill_pip : ctx->getPipsDownhill(ctx->getPipSrcWire(pip))) {
+                    if (IdString(uarch->pip_extra_data(downhill_pip)->name) == word &&
+                        ctx->getBoundPipNet(downhill_pip)) {
                         driver_on = true;
                     }
                 }
             }
             if (!driver_on) {
                 quiet_sources[entry.first] = die_of(entry.second.front().tile);
+            }
+        }
+    }
+
+    void find_quiet_clocks()
+    {
+        for (auto bel : ctx->getBels()) {
+            if (ctx->getBelType(bel) != id_GLBOUT) {
+                continue;
+            }
+            int die = die_of(bel.tile);
+            auto config = cc.configs.find(die);
+            for (int i = 0; i < 4; i++) {
+                WireId wire = ctx->getBelPinWire(bel, ctx->idf("GLB%d", i));
+                if (ctx->getBoundWireNet(wire)) {
+                    continue;
+                }
+                if (config != cc.configs.end()) {
+                    auto it = config->second.added.find(stringf("GLBOUT.GLB%d_EN", i));
+                    if (it != config->second.added.end() && it->second.front()) {
+                        continue;
+                    }
+                }
+                quiet_sources[wire] = die;
             }
         }
     }
@@ -317,7 +346,8 @@ struct PowerReducer
             }
             // Continue only through a single driven fixed connection
             PipId driver = single_driver(wire);
-            if (driver == PipId() || is_configurable_mux(driver) || has_bel_output(wire) || die_of(driver.tile) != die) {
+            if (driver == PipId() || is_configurable_mux(driver) || has_bel_output(wire) ||
+                die_of(driver.tile) != die) {
                 return Origin{};
             }
             wire = ctx->getPipSrcWire(driver);
@@ -511,8 +541,8 @@ struct PowerReducer
 
     void report()
     {
-        static const char *names[] = {"", "switch box", "YDIAG", "input", "output"};
-        for (int k = int(MuxType::SB); k <= int(MuxType::OM); k++) {
+        static const char *names[] = {"", "switch box", "YDIAG", "input", "output", "edge clock"};
+        for (int k = int(MuxType::SB); k <= int(MuxType::EDGE_CLOCK); k++) {
             int unused = 0;
             int quiet = 0;
             int written = 0;
@@ -534,6 +564,7 @@ struct PowerReducer
         collect();
         find_quiet_cpe_outputs();
         find_quiet_long_lines();
+        find_quiet_clocks();
         for (int idx = 0; idx < int(muxes.size()); idx++) {
             quiet_by_default(idx);
         }
